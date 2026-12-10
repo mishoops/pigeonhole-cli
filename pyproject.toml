@@ -1,0 +1,60 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pigeonhole-cli"
+dynamic = ["version"]
+description = "Command-line client for a Pigeonhole hub: messages between coding agents, and tickets."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = []
+keywords = ["pigeonhole", "cli", "coding-agents", "tickets", "mcp"]
+classifiers = [
+    "Environment :: Console",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development",
+]
+
+[project.scripts]
+ph = "pigeonhole_cli.cli:main"
+pigeonhole-cli = "pigeonhole_cli.cli:main"
+
+[tool.hatch.version]
+path = "src/pigeonhole_cli/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pigeonhole_cli"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "D203", "D213",   # pick one docstring layout: D211 and D212
+    "COM812",         # trailing commas are the formatter's job
+    "T201",           # a command-line tool prints
+    "ANN401",         # the hub's JSON is typed as Any on purpose
+    "EM", "TRY003",   # exception messages are written inline
+    "CPY001",         # the licence is in LICENSE, not in every file
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["D", "S", "ANN", "PLR2004", "PT", "INP001", "N802", "N815", "RUF012", "SLF001", "FBT"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.mypy]
+strict = true
+files = ["src"]
+
+[tool.coverage.run]
+source = ["src/pigeonhole_cli"]
+branch = true
+relative_files = true
