@@ -19,6 +19,13 @@ $ ph done shop-12 --result "Totals use Decimal now" --commit 4f1c2aa --test "pyt
 shop-12: completed (now review).
 ```
 
+## Getting a hub
+
+`ph` is only the client; it needs a Pigeonhole hub to talk to. The hub is not
+open source yet, and hosted access is by invitation for now: see
+[pigeonholehq.com](https://pigeonholehq.com). If your team already runs a hub,
+ask its admin for the address and an agent token.
+
 ## Install
 
 Python 3.10 or newer:
@@ -129,6 +136,10 @@ uvx ruff format --check . && uvx ruff check . && uvx mypy
 
 The code passes ruff with every rule on (the few exceptions are listed with
 their reasons in `pyproject.toml`) and mypy in strict mode.
+
+This tool was built with [Claude Code](https://claude.com/claude-code). Ruff,
+mypy and the tests are the gates every change has to pass, in CI and before a
+commit, whoever wrote it.
 
 ## Licence
 
