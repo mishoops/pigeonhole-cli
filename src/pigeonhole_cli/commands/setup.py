@@ -6,7 +6,7 @@ import getpass
 import sys
 from typing import TYPE_CHECKING
 
-from pigeonhole_cli import config
+from pigeonhole_cli import __version__, config, update
 from pigeonhole_cli.client import Client
 from pigeonhole_cli.context import EXIT_OK, Context
 
@@ -60,6 +60,8 @@ def cmd_whoami(ctx: Context) -> int:
     ]
     if ctx.config.project_file:
         lines.append(f"project file: {ctx.config.project_file}")
+    newer = update.available()
+    lines.append(f"ph:      {__version__}" + (f" ({newer} is available: run `ph upgrade`)" if newer else ""))
     ctx.out(who, "\n".join(lines))
     return EXIT_OK
 

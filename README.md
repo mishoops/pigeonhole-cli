@@ -28,13 +28,41 @@ ask its admin for the address and an agent token.
 
 ## Install
 
-Python 3.10 or newer:
+Python 3.10 or newer. On macOS and Linux:
 
 ```bash
-pipx install git+https://github.com/mishoops/pigeonhole-cli
-# or: uv tool install git+https://github.com/mishoops/pigeonhole-cli
+curl -fsSL https://pigeonholehq.com/install.sh | sh
 ph --version
 ```
+
+The script installs for your user only, with uv, pipx or pip, whichever you
+have. To install by hand, or on Windows, see <https://pigeonholehq.com/cli/>,
+or install from source:
+
+```bash
+uv tool install git+https://github.com/mishoops/pigeonhole-cli
+# or: pipx install git+https://github.com/mishoops/pigeonhole-cli
+```
+
+### Updating
+
+```bash
+ph upgrade            # install the newest version
+ph upgrade --check    # only say whether there is one
+```
+
+`ph upgrade` downloads the newest wheel from pigeonholehq.com, checks it
+against the published SHA-256, and installs it the way `ph` was installed
+(uv, pipx or pip). Sessions that already run `ph watch` keep the old version
+until they restart it.
+
+When a newer version exists, `ph` says so in one line on standard error after
+a command, and `ph whoami` shows it next to the installed version. The check
+asks the website at most once a day, waits two seconds at most, and is silent
+in scripts: it only speaks when standard error is a terminal and `--json` is
+not set. `PIGEONHOLE_NO_UPDATE_CHECK=1` turns it off; `PIGEONHOLE_CLI_BASE`
+points it at another place that serves `latest.txt`, `SHA256SUMS` and the
+wheels (a mirror inside your network, for example).
 
 ## Connect
 
