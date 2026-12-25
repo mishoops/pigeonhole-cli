@@ -14,6 +14,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -45,7 +46,10 @@ class FakeHub(BaseHTTPRequestHandler):
                 "headers": {k.lower(): v for k, v in self.headers.items()},
             }
         )
-        status, payload = type(self).replies.get((self.command, parsed.path), (404, {"error": "not found"}))
+        reply = type(self).replies.get((self.command, parsed.path), (404, {"error": "not found"}))
+        if isinstance(reply, list):  # a list answers successive calls; its last entry repeats
+            reply = reply.pop(0) if len(reply) > 1 else reply[0]
+        status, payload = reply
         data = json.dumps(payload).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -407,6 +411,76 @@ class CliTest(unittest.TestCase):
         code, _, err = self.run_ph("--url", "file:///etc/passwd", "whoami")
         self.assertEqual(code, 1)
         self.assertIn("must start with http", err)
+
+    def test_watch_prints_each_event_and_keeps_its_position(self):
+        (self.project / ".pigeonhole.json").write_text(
+            json.dumps({"name": "shop", "also_inboxes": ["product:inbox"], "queue": "shop:tickets"})
+        )
+        message = {
+            "id": "m1",
+            "channel": "shop:inbox",
+            "sender": "backend",
+            "subject": "Checkout\nAPI",
+            "type": "question",
+        }
+        created = {
+            "seq": 5,
+            "key": "shop-1",
+            "kind": "create",
+            "actor": "anna",
+            "state": "open",
+            "title": "Fix " + "x" * 200,
+        }
+        own = {"seq": 6, "key": "shop-1", "kind": "comment", "actor": "shop", "state": "open", "title": "Fix"}
+        FakeHub.replies[("GET", "/api/watch")] = [
+            (200, {"messages": [message], "ticket_events": [created, own], "last_event_seq": 6, "warnings": []}),
+            (503, {"error": "busy"}),
+            (200, {"messages": [], "ticket_events": [], "last_event_seq": 6, "warnings": ["since_id_not_found:m1"]}),
+            (401, {"error": "token revoked"}),
+        ]
+        with mock.patch("pigeonhole_cli.commands.watch.time.sleep") as sleep:
+            code, out, err = self.run_ph("watch")
+        self.assertEqual(code, 1)
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "message shop:inbox from backend [question]: Checkout API (m1)")
+        self.assertTrue(lines[1].startswith("ticket shop-1 create by anna [open]: Fix xxx"))
+        self.assertTrue(lines[1].endswith("…"))
+        self.assertEqual(len(lines), 2)  # the project's own comment is not news to it
+        sleep.assert_called_once_with(5.0)
+        self.assertIn("watching shop:inbox, product:inbox, shop:tickets", err)
+        self.assertIn("busy; trying again in 5 s", err)
+        self.assertIn("token revoked", err)
+        first, _, third, fourth = (call["query"] for call in FakeHub.calls)
+        self.assertEqual(first["channel"], ["shop:inbox", "product:inbox"])
+        self.assertEqual((first["queue"], first["consumer_id"]), (["shop:tickets"], ["shop"]))
+        self.assertNotIn("since_id", first)
+        self.assertNotIn("since_seq", first)
+        self.assertEqual((third["since_id"], third["since_seq"]), (["m1"], ["6"]))
+        self.assertNotIn("since_id", fourth)  # the hub no longer has m1: back to the acknowledged position
+
+    def test_watch_once_json_and_choice_of_channels(self):
+        self.project_file(name="shop", queue="shop:tickets")
+        event = {"seq": 2, "key": "shop-2", "kind": "comment", "actor": "shop", "state": "open", "title": "T"}
+        FakeHub.replies[("GET", "/api/watch")] = (200, {"messages": [], "ticket_events": [event], "last_event_seq": 2})
+        self.assertEqual(self.run_ph("watch", "--once")[0], 3)
+        code, out, _ = self.run_ph("watch", "--once", "--all", "--json", "--timeout", "999")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), {"event": "ticket", **event})
+        self.assertEqual(FakeHub.calls[-1]["query"]["timeout_seconds"], ["55.0"])
+        self.run_ph("watch", "team:events", "--also", "ops:inbox", "--no-queue", "--once")
+        query = FakeHub.calls[-1]["query"]
+        self.assertEqual(query["channel"], ["team:events", "ops:inbox"])
+        self.assertNotIn("queue", query)
+
+    def test_watch_needs_something_to_watch_and_a_hub_that_can(self):
+        code, _, err = self.run_ph("watch")
+        self.assertEqual(code, 2)
+        self.assertIn("watch what?", err)
+        code, _, err = self.run_ph("watch", "a:inbox")
+        self.assertEqual(code, 1)
+        self.assertIn("no /api/watch yet", err)
+        FakeHub.replies[("GET", "/api/watch")] = (200, [])
+        self.assertEqual(self.run_ph("watch", "a:inbox", "--once")[0], 1)
 
 
 if __name__ == "__main__":

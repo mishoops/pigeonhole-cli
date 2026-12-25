@@ -13,7 +13,7 @@ import sys
 
 from . import __version__, config
 from .client import ApiError
-from .commands import messages, setup, tickets
+from .commands import messages, setup, tickets, watch
 from .context import EXIT_API, EXIT_OK, EXIT_USAGE, Context, Registrar, UsageError
 
 EXIT_INTERRUPTED = 130
@@ -50,6 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
     setup.register(commands)
     messages.register(commands)
     tickets.register(commands)
+    watch.register(commands)
     return parser
 
 

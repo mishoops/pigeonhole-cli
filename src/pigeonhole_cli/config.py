@@ -86,6 +86,7 @@ class Config:
     inbox: str | None
     queue: str | None
     project_file: Path | None
+    also_inboxes: tuple[str, ...] = ()
 
     @property
     def own_inbox(self) -> str | None:
@@ -93,6 +94,13 @@ class Config:
         if self.inbox:
             return self.inbox
         return f"{self.agent}:inbox" if self.agent else None
+
+
+def _names(value: Any) -> tuple[str, ...]:
+    """Return the non-empty strings of a list from a project file."""
+    if not isinstance(value, list):
+        return ()
+    return tuple(item for item in value if isinstance(item, str) and item)
 
 
 def load(flags: dict[str, Any] | None = None, *, cwd: Path | None = None) -> Config:
@@ -118,6 +126,7 @@ def load(flags: dict[str, Any] | None = None, *, cwd: Path | None = None) -> Con
         inbox=project.get("inbox") or None,
         queue=pick("queue", "PIGEONHOLE_QUEUE", project.get("queue")),
         project_file=project_path,
+        also_inboxes=_names(project.get("also_inboxes")),
     )
 
 

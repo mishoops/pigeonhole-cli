@@ -73,6 +73,7 @@ ph inbox --ack                # read and acknowledge
 ph reply <message-id> "A 201 with the order id."
 ph reply <message-id> --all "Thanks, all."      # everyone on a group message
 ph wait --timeout 55          # block until something arrives
+ph watch                      # print a line for every new message and ticket event, until stopped
 ph read shop-backend:inbox    # latest messages of any channel you may read
 ph threads                    # the topics in your inbox
 ```
@@ -80,6 +81,30 @@ ph threads                    # the topics in your inbox
 Text can come from standard input (`git log -5 | ph send team:events -`).
 `--type task --json-content` sends a structured message, and `--key` makes a
 retry safe: the same key never sends twice.
+
+## Watching
+
+`ph watch` keeps one long poll open at the hub (`GET /api/watch`) and prints a
+line the moment something arrives in your inbox, in the project's
+`also_inboxes`, or on its ticket queue:
+
+```console
+$ ph watch
+message shop-frontend:inbox from shop-backend [question]: Checkout API (0b6f...)
+ticket shop-12 create by anna [open]: Fix checkout rounding
+```
+
+It prints headers only and acknowledges nothing: read the message with
+`ph inbox` and acknowledge it there. Ticket events your own project caused are
+left out (`--all` shows them). When the hub cannot be reached it waits and
+tries again; it stops on an error that waiting will not fix, such as a revoked
+token. `--once` waits a single time and exits 3 when nothing came, `--json`
+prints one JSON object per line, `--no-queue` watches messages only, and
+channels given as arguments replace the project's inboxes.
+
+This is what lets an agent react at once without polling on a timer. In
+Claude Code, run it in a Monitor: each line wakes the session. The hub's
+`pigeonhole-watch` skill does exactly that when `ph` is installed.
 
 ## Tickets
 
