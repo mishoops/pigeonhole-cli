@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from pigeonhole_cli import cli, config
+from pigeonhole_cli import __version__, cli, config, update
 
 
 class FakeHub(BaseHTTPRequestHandler):
@@ -60,7 +60,9 @@ class FakeHub(BaseHTTPRequestHandler):
     do_GET = do_POST = do_PATCH = _handle
 
 
-class CliTest(unittest.TestCase):
+class HubCase(unittest.TestCase):
+    """A fake hub, a temporary home and project, and `run_ph`."""
+
     @classmethod
     def setUpClass(cls):
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), FakeHub)
@@ -85,7 +87,10 @@ class CliTest(unittest.TestCase):
             if name.startswith("PIGEONHOLE_"):
                 del os.environ[name]
         os.environ.update(
-            XDG_CONFIG_HOME=str(root / "config"), XDG_STATE_HOME=str(root / "state"), PIGEONHOLE_URL=self.url
+            XDG_CONFIG_HOME=str(root / "config"),
+            XDG_STATE_HOME=str(root / "state"),
+            PIGEONHOLE_URL=self.url,
+            PIGEONHOLE_NO_UPDATE_CHECK="1",  # no test asks the real website
         )
         self._cwd = Path.cwd()
         os.chdir(self.project)
@@ -110,6 +115,8 @@ class CliTest(unittest.TestCase):
     def project_file(self, **data):
         (self.project / ".pigeonhole.json").write_text(json.dumps(data))
 
+
+class CliTest(HubCase):
     def test_send_uses_project_name_and_token(self):
         self.project_file(name="shop-frontend")
         os.environ["PIGEONHOLE_TOKEN"] = "secret"
@@ -485,3 +492,118 @@ class CliTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UpdateTest(HubCase):
+    """`ph upgrade` and the new-version notice, with the website replaced by a dict."""
+
+    WHEEL = "pigeonhole_cli-99.0.0-py3-none-any.whl"
+
+    def setUp(self):
+        super().setUp()
+        del os.environ["PIGEONHOLE_NO_UPDATE_CHECK"]
+        os.environ["PIGEONHOLE_CLI_BASE"] = "https://releases.test/cli"
+        self.wheel_bytes = b"not really a wheel"
+        self.site = {
+            "https://releases.test/cli/latest.txt": self.WHEEL.encode() + b"\n",
+            "https://releases.test/cli/SHA256SUMS": (
+                f"{update.hashlib.sha256(self.wheel_bytes).hexdigest()}  {self.WHEEL}\n".encode()
+            ),
+            f"https://releases.test/cli/{self.WHEEL}": self.wheel_bytes,
+        }
+        self.fetched: list[str] = []
+
+        def fetch(url, _timeout, _limit=0):
+            self.fetched.append(url)
+            if url not in self.site:
+                raise update.UpdateError(f"cannot read {url}: offline")
+            return self.site[url]
+
+        patcher = mock.patch.object(update, "_fetch", fetch)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_versions_compare_as_numbers(self):
+        self.assertTrue(update.is_newer("0.10.0", "0.9.9"))
+        self.assertFalse(update.is_newer("0.3.0", "0.3.0"))
+        self.assertFalse(update.is_newer("0.2.9", "0.3.0"))
+
+    def test_check_reports_a_newer_version_and_installs_nothing(self):
+        with mock.patch.object(update.subprocess, "run") as run:
+            code, out, _ = self.run_ph("upgrade", "--check")
+        self.assertEqual(code, 0)
+        self.assertIn("ph 99.0.0 is available", out)
+        run.assert_not_called()
+        code, out, _ = self.run_ph("upgrade", "--check", "--json")
+        self.assertEqual(json.loads(out)["update_available"], True)
+
+    def test_up_to_date_installs_nothing(self):
+        self.site["https://releases.test/cli/latest.txt"] = f"pigeonhole_cli-{__version__}-py3-none-any.whl".encode()
+        with mock.patch.object(update.subprocess, "run") as run:
+            code, out, _ = self.run_ph("upgrade")
+        self.assertEqual(code, 0)
+        self.assertIn("is the newest version", out)
+        run.assert_not_called()
+
+    def test_upgrade_checks_the_digest_and_runs_the_installer_on_the_file(self):
+        seen = {}
+
+        def run(command, **_):
+            seen["command"] = command
+            seen["bytes"] = Path(command[-1]).read_bytes()
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(update.subprocess, "run", run):
+            code, out, _ = self.run_ph("upgrade")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"Upgraded ph {__version__} -> 99.0.0", out)
+        self.assertTrue(seen["command"][-1].endswith(self.WHEEL))
+        self.assertEqual(seen["bytes"], self.wheel_bytes)
+        self.assertIn("install", seen["command"])
+
+    def test_a_wrong_digest_or_a_failing_installer_is_an_error(self):
+        self.site[f"https://releases.test/cli/{self.WHEEL}"] = b"tampered"
+        with mock.patch.object(update.subprocess, "run") as run:
+            code, _, err = self.run_ph("upgrade")
+        self.assertEqual(code, 1)
+        self.assertIn("does not match its checksum", err)
+        run.assert_not_called()
+        self.site[f"https://releases.test/cli/{self.WHEEL}"] = self.wheel_bytes
+        failed = mock.Mock(returncode=1, stdout="", stderr="no space left")
+        with mock.patch.object(update.subprocess, "run", return_value=failed):
+            code, _, err = self.run_ph("upgrade")
+        self.assertEqual(code, 1)
+        self.assertIn("no space left", err)
+
+    def test_a_strange_latest_file_is_refused(self):
+        self.site["https://releases.test/cli/latest.txt"] = b"../../evil.whl"
+        code, _, err = self.run_ph("upgrade")
+        self.assertEqual(code, 1)
+        self.assertIn("does not name a ph wheel", err)
+
+    def test_whoami_shows_the_newer_version_and_asks_once_a_day(self):
+        FakeHub.replies[("GET", "/api/whoami")] = (200, {"name": "ana", "role": "member"})
+        code, out, _ = self.run_ph("whoami")
+        self.assertEqual(code, 0)
+        self.assertIn(f"ph:      {__version__} (99.0.0 is available: run `ph upgrade`)", out)
+        self.run_ph("whoami")
+        self.assertEqual(self.fetched.count("https://releases.test/cli/latest.txt"), 1)
+
+    def test_offline_and_switched_off_say_nothing(self):
+        FakeHub.replies[("GET", "/api/whoami")] = (200, {"name": "ana", "role": "member"})
+        self.site.clear()
+        code, out, _ = self.run_ph("whoami")
+        self.assertEqual(code, 0)
+        self.assertIn(f"ph:      {__version__}\n", out)
+        self.run_ph("whoami")
+        self.assertEqual(len(self.fetched), 1)  # the failure is remembered for a day too
+        os.environ["PIGEONHOLE_NO_UPDATE_CHECK"] = "1"
+        self.assertIsNone(update.notice())
+
+    def test_the_notice_is_for_terminals_only(self):
+        FakeHub.replies[("GET", "/api/state")] = (200, {"channels": []})
+        _, _, err = self.run_ph("status")
+        self.assertNotIn("is available", err)
+        with mock.patch.object(sys, "stderr", mock.Mock(isatty=lambda: True, write=lambda _t: 0)):
+            self.assertIsNone(cli._mention_update(mock.Mock(command="status", json=False)))
+        self.assertEqual(update.notice(), f"ph 99.0.0 is available (you have {__version__}): run `ph upgrade`")

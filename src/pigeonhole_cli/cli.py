@@ -11,9 +11,9 @@ import argparse
 import json
 import sys
 
-from . import __version__, config
+from . import __version__, config, update
 from .client import ApiError
-from .commands import messages, setup, tickets, watch
+from .commands import messages, setup, tickets, upgrade, watch
 from .context import EXIT_API, EXIT_OK, EXIT_USAGE, Context, Registrar, UsageError
 
 EXIT_INTERRUPTED = 130
@@ -51,6 +51,7 @@ def build_parser() -> argparse.ArgumentParser:
     messages.register(commands)
     tickets.register(commands)
     watch.register(commands)
+    upgrade.register(commands)
     return parser
 
 
@@ -59,6 +60,15 @@ def _report(args: argparse.Namespace, exc: ApiError) -> None:
         print(json.dumps(exc.payload, indent=2, ensure_ascii=False))
     status = f" (HTTP {exc.status})" if exc.status else ""
     print(f"ph: {exc.message}{status}", file=sys.stderr)
+
+
+def _mention_update(args: argparse.Namespace) -> None:
+    """Tell a person at a terminal that a newer ph exists. Scripts, agents and --json hear nothing."""
+    if args.command in {"upgrade", "whoami"} or getattr(args, "json", False) or not sys.stderr.isatty():
+        return
+    line = update.notice()
+    if line:
+        print(f"\n{line}", file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -80,4 +90,5 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_OK
     except KeyboardInterrupt:
         return EXIT_INTERRUPTED
+    _mention_update(args)
     return code
